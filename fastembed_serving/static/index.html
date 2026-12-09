@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FastEmbed-Serving | ONNX 高性能推理网关控制台</title>
+<style>
+  :root {
+    --bg: #0b1120; --panel: #111a2e; --border: #1e2d4d; --text: #e2e8f0;
+    --muted: #94a3b8; --accent: #38bdf8; --green: #34d399; --red: #f87171; --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); padding: 24px; }
+  .wrap { max-width: 1220px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 18px; border-bottom: 1px solid var(--border); margin-bottom: 22px; }
+  h1 { font-size: 22px; display: flex; align-items: center; gap: 10px; }
+  .badge { font-size: 12px; background: rgba(56,189,248,.15); color: var(--accent); padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(56,189,248,.35); }
+  .links a { color: var(--accent); text-decoration: none; margin-left: 16px; font-size: 13px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 22px; }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .kpi .label { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+  .kpi .val { font-size: 24px; font-weight: 700; color: var(--accent); }
+  .kpi .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+  .card h2 { font-size: 15px; margin-bottom: 12px; color: #f8fafc; display: flex; justify-content: space-between; align-items: center; }
+  textarea, input, select { width: 100%; background: #080d1a; border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 10px; font-size: 13px; margin-bottom: 10px; font-family: inherit; }
+  button { background: linear-gradient(135deg, #0284c7, #2563eb); color: #fff; border: none; border-radius: 8px; padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  button:hover { opacity: .92; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .out { background: #080d1a; border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-top: 12px; font-size: 13px; max-height: 280px; overflow: auto; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pos { background: rgba(52,211,153,.15); color: var(--green); }
+  .neg { background: rgba(248,113,113,.15); color: var(--red); }
+  .neu { background: rgba(251,191,36,.15); color: var(--amber); }
+  .row { padding: 8px 0; border-bottom: 1px solid rgba(30,45,77,.6); }
+  .row:last-child { border-bottom: none; }
+  .bar-bg { background: #1e293b; height: 8px; border-radius: 4px; overflow: hidden; margin-top: 6px; }
+  .bar-fg { height: 100%; background: linear-gradient(90deg, #38bdf8, #34d399); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>FastEmbed-Serving <span class="badge">基于 qdrant/fastembed 二次开发 · ONNX Runtime</span></h1>
+      <div style="color:var(--muted);font-size:13px;margin-top:4px;">动态微批调度 · OpenAI Embeddings &amp; Cohere Rerank 兼容 · 中文情感/零样本分类 · Prometheus 可观测</div>
+    </div>
+    <div class="links">
+      <a href="/docs" target="_blank">Swagger API 文档</a>
+      <a href="/metrics" target="_blank">Prometheus /metrics</a>
+      <a href="/v1/models" target="_blank">模型清单</a>
+    </div>
+  </header>
+
+  <div class="kpi-grid">
+    <div class="kpi"><div class="label">当前加载 ONNX 模型</div><div class="val" id="k-model" style="font-size:16px;">加载中...</div><div class="sub" id="k-dim">维度: -</div></div>
+    <div class="kpi"><div class="label">累计推理请求 / 文本条数</div><div class="val" id="k-req">0 / 0</div><div class="sub" id="k-batch">平均动态微批大小: 0</div></div>
+    <div class="kpi"><div class="label">全局 P50 / P95 延迟</div><div class="val" id="k-lat">0 ms</div><div class="sub" id="k-p99">P99: 0 ms</div></div>
+    <div class="kpi"><div class="label">LRU 向量缓存命中率</div><div class="val" id="k-cache">0%</div><div class="sub" id="k-csize">缓存条目: 0</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>1. 中文评论情感分析 / 自定义零样本分类 <code>POST /v1/classify</code></h2>
+      <textarea id="cls-texts" rows="4">物流速度非常快，降噪耳机音质清晰通透，续航也很强！
+质量太差了，用了一天就出现断连，客服态度还很敷衍，避雷！
+4K便携显示器色彩还原准确，办公娱乐都很流畅，性价比很高。
+包装还行，功能中规中矩，没有太大惊喜也没有大毛病。</textarea>
+      <input id="cls-labels" placeholder="留空默认中文情感分析；也可输入自定义标签（逗号分隔，如：物流问题,质量退款,功能咨询,五星好评）" />
+      <button onclick="runClassify()">执行 ONNX 批量推理</button>
+      <div class="out" id="cls-out">点击按钮执行真实 ONNX Runtime 推理...</div>
+    </div>
+
+    <div class="card">
+      <h2>2. RAG 候选文档语义精排 <code>POST /v1/rerank</code></h2>
+      <input id="rr-query" value="一线城市出差住宿报销上限是多少？需要什么发票？" />
+      <textarea id="rr-docs" rows="4">员工出差住宿报销标准：一线城市500元/晚，二线城市380元/晚，需附增值税电子普通发票并在7个工作日内提交审批。
+AI 微服务上线规范要求所有生产接口必须配置 /health 健康检查与限流策略。
+公司年度团建活动将于十月中旬在青岛举行，请各部门提前统计人数。</textarea>
+      <button onclick="runRerank()">执行混合重排 (ONNX Cross+Bi)</button>
+      <div class="out" id="rr-out">点击按钮查看实时相关性重排分数...</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. 在线并发压测：逐条推理 vs 动态微批合批 vs LRU 缓存 <code>POST /v1/benchmark</code></h2>
+    <div style="display:flex;gap:12px;align-items:center;">
+      <label style="font-size:13px;color:var(--muted);">样本条数 <input id="bm-n" type="number" value="32" style="width:90px;display:inline;margin:0 8px;"></label>
+      <label style="font-size:13px;color:var(--muted);">并发协程 <input id="bm-c" type="number" value="8" style="width:90px;display:inline;margin:0 8px;"></label>
+      <button id="bm-btn" onclick="runBenchmark()">运行真实 ONNX 性能压测</button>
+    </div>
+    <div class="out" id="bm-out">点击运行压测，将实时在当前 CPU/ONNX Runtime 上对比逐条推理、动态微批合批和缓存命中的吞吐加速比。</div>
+  </div>
+</div>
+<script>
+async function refreshStats() {
+  try {
+    const r = await fetch('/v1/stats');
+    const s = await r.json();
+    document.getElementById('k-model').textContent = s.models.embedding_model;
+    document.getElementById('k-dim').textContent = `维度: ${s.models.embedding_dim} · 线程: ${s.models.onnx_threads}`;
+    document.getElementById('k-req').textContent = `${s.total_requests} / ${s.total_items_processed}`;
+    document.getElementById('k-batch').textContent = `平均微批: ${s.dynamic_batching.avg_batch_size} (最大 ${s.dynamic_batching.max_batch_observed})`;
+    document.getElementById('k-lat').textContent = `${s.latency_ms.p50} / ${s.latency_ms.p95} ms`;
+    document.getElementById('k-p99').textContent = `P99: ${s.latency_ms.p99} ms · 吞吐: ${s.throughput_items_per_sec} items/s`;
+    document.getElementById('k-cache').textContent = `${(s.cache.hit_rate * 100).toFixed(1)}%`;
+    document.getElementById('k-csize').textContent = `缓存条目: ${s.cache.size} / ${s.cache.capacity} (命中 ${s.cache.hits})`;
+  } catch (e) {}
+}
+
+async function runClassify() {
+  const texts = document.getElementById('cls-texts').value.split('\n').map(x => x.trim()).filter(Boolean);
+  const rawLabels = document.getElementById('cls-labels').value.trim();
+  const labels = rawLabels ? rawLabels.split(/[,，]/).map(x => x.trim()).filter(Boolean) : null;
+  const r = await fetch('/v1/classify', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({texts, labels})
+  });
+  const data = await r.json();
+  let html = `<div style="color:var(--muted);margin-bottom:8px;">模式: <b>${data.mode}</b> · 批次耗时: <b>${data.latency_ms} ms</b></div>`;
+  for (const p of data.predictions) {
+    const cls = p.label === 'positive' ? 'pos' : (p.label === 'negative' ? 'neg' : 'neu');
+    html += `<div class="row"><div><span class="pill ${cls}">${p.label} (${(p.confidence*100).toFixed(1)}%)</span> ${p.text}</div></div>`;
+  }
+  document.getElementById('cls-out').innerHTML = html;
+  refreshStats();
+}
+
+async function runRerank() {
+  const query = document.getElementById('rr-query').value.trim();
+  const documents = document.getElementById('rr-docs').value.split('\n').map(x => x.trim()).filter(Boolean);
+  const r = await fetch('/v1/rerank', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({query, documents, strategy: 'hybrid'})
+  });
+  const data = await r.json();
+  let html = `<div style="color:var(--muted);margin-bottom:8px;">模型: <b>${data.model}</b> · 耗时: <b>${data.latency_ms} ms</b></div>`;
+  for (const item of data.results) {
+    const pct = Math.min(100, Math.max(2, item.relevance_score * 100));
+    html += `<div class="row"><div><b>#${item.index} · 相关度 ${item.relevance_score.toFixed(4)}</b></div><div style="color:#cbd5e1;margin-top:3px;">${item.document.text}</div><div class="bar-bg"><div class="bar-fg" style="width:${pct}%"></div></div></div>`;
+  }
+  document.getElementById('rr-out').innerHTML = html;
+  refreshStats();
+}
+
+async function runBenchmark() {
+  const btn = document.getElementById('bm-btn');
+  btn.disabled = true; btn.textContent = '压测运行中...';
+  try {
+    const num_texts = parseInt(document.getElementById('bm-n').value || '32', 10);
+    const concurrency = parseInt(document.getElementById('bm-c').value || '8', 10);
+    const r = await fetch('/v1/benchmark', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({num_texts, concurrency})
+    });
+    const d = await r.json();
+    document.getElementById('bm-out').innerHTML = `
+      <div class="row"><b>1. 逐条串行 ONNX 推理 (${d.num_texts}条)</b>：总耗时 <b>${d.sequential_total_ms} ms</b> · 吞吐 <b>${d.sequential_throughput_tps} texts/s</b></div>
+      <div class="row"><b>2. 并发动态微批合批 (concurrency=${d.concurrency})</b>：总耗时 <b>${d.batched_total_ms} ms</b> · 吞吐 <b>${d.batched_throughput_tps} texts/s</b> · <span class="pill pos">加速 ${d.speedup_ratio}x</span></div>
+      <div class="row"><b>3. LRU 向量缓存命中</b>：总耗时 <b>${d.cached_total_ms} ms</b> · <span class="pill pos">加速 ${d.cache_speedup_ratio}x</span></div>`;
+    refreshStats();
+  } finally {
+    btn.disabled = false; btn.textContent = '运行真实 ONNX 性能压测';
+  }
+}
+
+refreshStats();
+setInterval(refreshStats, 4000);
+</script>
+</body>
+</html>
